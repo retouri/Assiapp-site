@@ -291,7 +291,7 @@ function load_(k){try{return localStorage.getItem(k)||""}catch(e){return""}}
 
 /* acct = ingelogd met account. owner = dat account is beheerder. Zonder account kan iemand via een deellink meedoen (mid). */
 var isAdmin=false,acct=false,owner=false,my={role:"",perms:{}},uid="",sess="",mid="",plist=[],users=[],lastInvite=null,cur=null,marks={},members={},myMarks={},lastV="",pending=0,ready=false,meSig="";
-var filter="all",q="",listF="",ovOpen=false,catF="";var CATS=[["C","Camera"],["A","Audio"],["B","Beeld"],["S","Assi"]];
+var filter="all",q="",listF="",ovOpen=false,catF="";var CATS=[["C","Camera"],["A","Audio"],["B","Beeld"]];
 function can(p){return owner||!!(my.perms&&my.perms[p])}
 function whoText(){
   if(!acct)return;
@@ -1239,7 +1239,7 @@ if(load_("retourSess")&&load_("retourUid")){
 go();
 
 /* Automatisch bijwerken: als er een nieuwe versie op GitHub staat, laadt de app die zelf (ook vanaf het beginscherm). */
-var BUILD="20261202123224";
+var BUILD="20261202124051";
 document.addEventListener("click",function(e){if(e.target&&e.target.type==="file")window.__fp=Date.now()},true);
 function toHome(){if(!acct){return}var nv=$("nav");if(nv)nv.classList.remove("open");document.body.classList.remove("nav-open");if(location.hash==="#home"||location.hash===""){window.scrollTo({top:0,behavior:"smooth"})}else location.hash="#home"}
 ["logo","logo2"].forEach(function(i){var el=$(i);if(!el)return;el.addEventListener("click",toHome);el.addEventListener("keydown",function(e){if(e.key==="Enter")toHome()})});
