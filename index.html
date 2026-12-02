@@ -291,7 +291,7 @@ function load_(k){try{return localStorage.getItem(k)||""}catch(e){return""}}
 
 /* acct = ingelogd met account. owner = dat account is beheerder. Zonder account kan iemand via een deellink meedoen (mid). */
 var isAdmin=false,acct=false,owner=false,my={role:"",perms:{}},uid="",sess="",mid="",plist=[],users=[],lastInvite=null,cur=null,marks={},members={},myMarks={},lastV="",pending=0,ready=false,meSig="";
-var filter="all",q="",listF="",ovOpen=false;
+var filter="all",q="",listF="",ovOpen=false,catF="";var CATS=[["C","Camera"],["A","Audio"],["B","Beeld"],["S","Assi"]];
 function can(p){return owner||!!(my.perms&&my.perms[p])}
 function whoText(){
   if(!acct)return;
@@ -635,6 +635,7 @@ function renderProject(pid,P){
     '<section class="panel" id="scanpanel"><div class="row"><input type="text" id="code" class="grow" placeholder="Scan of typ artikelnummer, druk op Enter" autocomplete="off"><button class="pri" id="cam">QR-code scannen</button></div>'+
     '<div id="camwrap" class="hide" style="margin-top:10px"><video id="vid" playsinline muted></video><div class="row" style="margin-top:8px"><button id="camstop">Camera sluiten</button><button id="torch" class="hide" type="button">Zaklamp aan</button><span class="mut" id="camnote"></span></div></div></section>'+
     '<section class="panel"><div class="bar"><i class="b1" id="f1"></i><i class="b2" id="f2"></i></div><div class="stat"><span id="cnt"></span><span id="wt"></span></div>'+
+    '<div class="tabs" id="cats" style="margin:12px 0 0"></div>'+
     '<div class="row" style="margin:12px 0"><input type="search" id="q" class="grow" placeholder="Zoek in lijst"><select id="lst" class="hide" aria-label="Filter op retourlijst"></select><button id="fAll">Alles</button><button id="fOpen">Open</button><button id="fDone">Afgevinkt</button></div><ul id="list"></ul></section>';
     if($("back"))$("back").onclick=function(){stopCam();location.hash="#retour"};
     if($("cplnk"))$("cplnk").onclick=function(){var i=$("lnk");i.select();try{navigator.clipboard.writeText(i.value).then(function(){toast("Link gekopieerd","ok")},function(){toast("Selecteer de link en kopieer handmatig","err")})}catch(e){toast("Selecteer de link en kopieer handmatig","err")}};
@@ -644,6 +645,7 @@ function renderProject(pid,P){
     $("torch").onclick=toggleTorch;$("cam").onclick=startCam;$("camstop").onclick=stopCam;
     $("q").addEventListener("input",function(){q=norm(this.value);render()});
     $("lst").addEventListener("change",function(){listF=this.value;render()});
+    $("cats").addEventListener("click",function(e){var b=e.target.closest("[data-cat]");if(!b)return;catF=b.getAttribute("data-cat");render()});
     [["fAll","all"],["fOpen","open"],["fDone","done"]].forEach(function(f){$(f[0]).onclick=function(){filter=f[1];render()}});
     $("list").addEventListener("click",function(e){
       var sp=e.target.getAttribute("data-step");
@@ -672,9 +674,17 @@ function renderProject(pid,P){
   sel.classList.toggle("hide",!multi);
   if(sel.getAttribute("data-sig")!==sig){sel.innerHTML='<option value="">Alle lijsten</option>'+LN.map(function(n){return'<option value="'+esc(n)+'">'+esc(n)+'</option>'}).join("");sel.setAttribute("data-sig",sig)}
   if(LN.indexOf(listF)<0)listF="";sel.value=listF;
+  var cn={};P.items.forEach(function(i){if(listF&&i.list!==listF)return;var g=i.g||"S";cn[g]=(cn[g]||0)+1});
+  var cAll=Object.keys(cn).reduce(function(a,k){return a+cn[k]},0);
+  if(catF&&!cn[catF])catF="";
+  var csig=catF+"|"+cAll+"|"+CATS.map(function(c){return cn[c[0]]||0}).join(",");
+  if($("cats").getAttribute("data-s")!==csig){$("cats").setAttribute("data-s",csig);
+    $("cats").innerHTML='<button class="tab'+(catF?"":" on")+'" data-cat="">Alles <span style="opacity:.7;margin-left:4px">'+cAll+'</span></button>'+CATS.filter(function(c){return cn[c[0]]}).map(function(c){return'<button class="tab'+(catF===c[0]?" on":"")+'" data-cat="'+c[0]+'">'+c[1]+' <span style="opacity:.7;margin-left:4px">'+cn[c[0]]+'</span></button>'}).join("")}
+  $("cats").classList.toggle("hide",Object.keys(cn).length<2);
   var done=0,wait=0,stayN=0,h="",doneU=0,waitU=0,totU=0;
   P.items.forEach(function(it){
     if(listF&&it.list!==listF)return;
+    if(catF&&(it.g||"S")!==catF)return;
     var mine=me(pid,it.id),oth=others(pid,it.id),conf=(P.done&&P.done[it.id]||0)>=it.qty;
     var mineDone=mine>=it.qty,collDone=oth.some(function(o){return o.n>=it.qty});
     totU+=it.qty;doneU+=Math.min(mine,it.qty);
@@ -691,7 +701,7 @@ function renderProject(pid,P){
     h+='<li class="it'+(isDone?" done":isWait?" wait":(st>0?" stay":""))+'" id="it'+it.id+'"><input type="checkbox" data-id="'+it.id+'" aria-label="Afvinken"'+(mineDone?" checked":"")+(P.closed?" disabled":"")+'><div class="t"><div class="c">'+esc(it.desc||it.code)+'</div>'+(it.desc2?'<div class="d2">'+esc(it.desc2)+'</div>':'')+'<div class="d">'+esc(sub)+'</div>'+(it.note?'<div class="n">'+esc(it.note)+'</div>':"")+tags+'</div>'+
       (it.qty>1?'<div class="qty step"><button class="sm" data-step="'+it.id+'|-1" aria-label="Eén minder"'+(mine<=0||P.closed?' disabled':'')+'>−</button><span>'+Math.min(mine,it.qty)+'/'+it.qty+'</span><button class="sm" data-step="'+it.id+'|1" aria-label="Eén meer"'+(mine>=it.qty||P.closed?' disabled':'')+'>+</button></div>':"")+'</li>'});
   $("list").innerHTML=h||'<li class="mut" style="padding:12px 4px">Niets gevonden met dit filter.</li>';
-  var shown=P.items.filter(function(i){return!listF||i.list===listF}).length,tot=shown||1;
+  var shown=P.items.filter(function(i){return(!listF||i.list===listF)&&(!catF||(i.g||"S")===catF)}).length,tot=shown||1;
   var tu=totU||1;$("f1").style.width=doneU/tu*100+"%";$("f2").style.width=waitU/tu*100+"%";
   $("cnt").textContent=doneU+" van "+totU+" stuks"+(owner?" bevestigd":" afgevinkt")+" · "+shown+(shown===1?" regel":" regels")+(listF?" (lijst "+listF+")":"");
   var parts=[];if(owner&&wait)parts.push(wait+" door collega’s gescand, nog bevestigen");if(stayN)parts.push(stayN+" blijven staan");$("wt").textContent=parts.join(" · ");
@@ -1229,7 +1239,7 @@ if(load_("retourSess")&&load_("retourUid")){
 go();
 
 /* Automatisch bijwerken: als er een nieuwe versie op GitHub staat, laadt de app die zelf (ook vanaf het beginscherm). */
-var BUILD="20261130113849";
+var BUILD="20261202123224";
 document.addEventListener("click",function(e){if(e.target&&e.target.type==="file")window.__fp=Date.now()},true);
 function toHome(){if(!acct){return}var nv=$("nav");if(nv)nv.classList.remove("open");document.body.classList.remove("nav-open");if(location.hash==="#home"||location.hash===""){window.scrollTo({top:0,behavior:"smooth"})}else location.hash="#home"}
 ["logo","logo2"].forEach(function(i){var el=$(i);if(!el)return;el.addEventListener("click",toHome);el.addEventListener("keydown",function(e){if(e.key==="Enter")toHome()})});
