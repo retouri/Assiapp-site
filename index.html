@@ -59,6 +59,7 @@ li.it.flash{outline:3px solid var(--acc);outline-offset:-1px}
 .tag{display:inline-block;font-size:.75rem;font-weight:700;border-radius:999px;padding:2px 10px;margin:4px 4px 0 0;background:var(--waitbg);color:var(--wait)}
 .tag.ok{background:var(--okbg);color:var(--ok)}
 .tag.bad{background:var(--waitbg);color:var(--bad);display:block;margin-right:0;border-radius:12px;padding:8px 10px}
+label.pk{display:flex;gap:10px;align-items:flex-start;padding:9px 0;border-bottom:.5px solid rgba(128,128,128,.25)}label.pk:last-child{border-bottom:0}label.pk input{margin-top:3px;width:22px;height:22px;flex:none}
 .tag.stay{background:color-mix(in srgb,var(--ink) 10%,var(--panel));color:var(--ink)}
 .x{border:0;background:none;color:var(--mut);padding:6px;min-height:36px}
 #toast{position:fixed;left:50%;transform:translateX(-50%);top:calc(70px + env(safe-area-inset-top,0px));z-index:40;max-width:min(92vw,560px);padding:11px 18px;border-radius:999px;font-weight:650;font-size:.92rem;display:none;box-shadow:0 8px 28px rgba(16,24,40,.28);text-align:center}
@@ -369,6 +370,19 @@ function modal(title,text,btns){
   btns.forEach(function(x){var e=document.createElement("button");e.textContent=x.t;if(x.pri)e.className="pri";e.onclick=function(){m.remove();if(x.fn)x.fn()};b.appendChild(e)});
   document.body.appendChild(m);var lb=b.lastChild;setTimeout(function(){try{lb.focus()}catch(e){}},400)}
 
+/* keuzelijst: titel, uitleg, regels {id,t,sub,r}, standaard aangevinkt; cb krijgt de gekozen id's */
+function pickModal(title,intro,entries,checked,nextLabel,cb,backFn){
+  var m=document.createElement("div");m.className="modal";m.setAttribute("role","dialog");
+  var rows=entries.map(function(e){return'<label class="pk"><input type="checkbox" data-pk="'+esc(e.id)+'"'+(checked[e.id]?" checked":"")+'><span><b>'+esc(e.t)+'</b> <span class="mut">'+e.r+'×</span>'+(e.sub?'<br><span class="mut">'+esc(e.sub)+'</span>':'')+'</span></label>'}).join("");
+  m.innerHTML='<div class="box" style="max-height:88vh;display:flex;flex-direction:column"><h2>'+esc(title)+'</h2><p style="margin:0 0 8px">'+esc(intro)+'</p><div class="row" style="margin-bottom:8px"><button type="button" class="sm" data-all="1">Alles</button><button type="button" class="sm" data-all="0">Niets</button><span class="mut" data-n="1"></span></div><div style="overflow:auto;-webkit-overflow-scrolling:touch;flex:1;min-height:120px;border:.5px solid var(--line,#ccc);border-radius:12px;padding:4px 10px">'+rows+'</div><div class="btns"></div></div>';
+  var b=m.querySelector(".btns");
+  function sel(){return Array.prototype.slice.call(m.querySelectorAll("[data-pk]")).filter(function(x){return x.checked}).map(function(x){return x.getAttribute("data-pk")})}
+  function cnt(){var n=sel(),u=0;n.forEach(function(id){entries.forEach(function(e){if(e.id===id)u+=e.r})});m.querySelector("[data-n]").textContent=n.length+" gekozen ("+u+" stuks)"}
+  m.addEventListener("change",cnt);
+  m.addEventListener("click",function(e){var a=e.target.getAttribute&&e.target.getAttribute("data-all");if(a==null)return;Array.prototype.forEach.call(m.querySelectorAll("[data-pk]"),function(x){x.checked=a==="1"});cnt()});
+  var c=document.createElement("button");c.textContent="Annuleren";c.onclick=function(){m.remove()};b.appendChild(c);
+  var n=document.createElement("button");n.textContent=nextLabel;n.className="pri";n.onclick=function(){var r=sel();m.remove();cb(r)};b.appendChild(n);
+  document.body.appendChild(m);cnt()}
 /* ---------- Laten staan en overzicht ---------- */
 function stayRest(pid,undo){
   var P=cur.P,o={},c=0,u=0;
@@ -381,29 +395,32 @@ var RETENTIE=14;
 function daysLeft(created){var d=RETENTIE-Math.floor((Date.now()-Number(created))/86400000);return d<=0?"vandaag":"over "+d+(d===1?" dag":" dagen")}
 function fmtDT(ts){var d=new Date(Number(ts));return d.toLocaleDateString("nl-NL",{day:"numeric",month:"long",year:"numeric"})+" "+d.toLocaleTimeString("nl-NL",{hour:"2-digit",minute:"2-digit"})}
 function finishProject(pid){
-  var P=cur.P,open=[],units=0,waiting=0,o={};
-  P.items.forEach(function(i){var r=i.qty-me(pid,i.id);if(r>0){open.push({i:i,r:r});units+=r;o[i.id]=r;if(others(pid,i.id).length)waiting++}});
+  var P=cur.P,open=[];
+  P.items.forEach(function(i){var r=i.qty-me(pid,i.id);if(r>0)open.push({id:i.id,t:i.desc||i.code,sub:i.code+(i.list?" · lijst "+i.list:""),r:r,i:i})});
   var ex=Object.keys(P.extra||{}).reduce(function(a,k){return a+(P.extra[k].n||0)},0);
-  var txt="";
-  if(open.length){
-    txt="Let op: "+open.length+(open.length===1?" artikel is":" artikelen zijn")+" nog niet gescand ("+units+" stuks):\n"+open.slice(0,5).map(function(x){return"• "+(x.i.desc||x.i.code)+" ("+x.r+"×)"}).join("\n")+(open.length>5?"\n… en "+(open.length-5)+" andere":"")+"\n\n";
-    if(waiting)txt+=waiting+" daarvan zijn wel door collega’s gescand, maar nog niet door jou bevestigd.\n\n";
-  }else txt="Alles is gescand.\n\n";
-  if(ex)txt+=ex+" stuks gaan extra retour.\n\n";
-  txt+="Na afronden kun je niets meer scannen of afvinken. Het overzicht als PDF blijft beschikbaar en je kunt het project heropenen.\n\nWeet je het zeker?";
-  var done=function(map){P.closed=Date.now();if(map)P.stay=o;ovOpen=true;render();
-    w("finishProject",{pid:pid,map:map?o:null});toast("Project afgerond","ok")};
-  var btns=[{t:"Annuleren"}];
-  if(open.length){btns.push({t:"Afronden zonder",fn:function(){done(false)}});btns.push({t:"Rest laten staan en afronden",pri:true,fn:function(){done(true)}})}
-  else btns.push({t:"Afronden",pri:true,fn:function(){done(false)}});
-  modal("Retourlijst afronden?",txt,btns)}
+  function conclude(stayIds,nfIds){
+    var o={},nf={},su=0,nu=0,rest=0;
+    open.forEach(function(x){if(stayIds.indexOf(x.id)>=0){o[x.id]=x.r;su+=x.r}else if(nfIds.indexOf(x.id)>=0){nf[x.id]=x.r;nu+=x.r}else rest+=x.r});
+    var txt=(open.length?(stayIds.length?"• "+stayIds.length+" artikelen blijven staan ("+su+" stuks)\n":"")+(nfIds.length?"• "+nfIds.length+" artikelen niet gevonden ("+nu+" stuks)\n":"")+(rest?"• "+rest+" stuks zijn niet gescand en staan nergens op de overzichten\n":""):"Alles is gescand.\n")+(ex?"• "+ex+" stuks gaan extra retour\n":"")+"\nNa afronden kun je niets meer scannen of afvinken. Het overzicht als PDF blijft beschikbaar en je kunt het project heropenen.\n\nWeet je het zeker?";
+    modal("Retourlijst afronden?",txt,[{t:"Annuleren"},{t:"Afronden",pri:true,fn:function(){
+      P.closed=Date.now();P.stay=o;P.nf=nf;ovOpen=true;render();
+      w("finishProject",{pid:pid,map:o,nf:nf});toast("Project afgerond","ok")}}])}
+  if(!open.length)return conclude([],[]);
+  var pre={};open.forEach(function(x){if(P.stay&&P.stay[x.id]>0)pre[x.id]=1});
+  var tot=0;open.forEach(function(x){tot+=x.r});
+  pickModal("Stap 1: wat blijft staan?",open.length+" artikelen ("+tot+" stuks) zijn nog niet gescand. Vink aan wat blijft staan; de rest kies je in de volgende stap.",open,pre,"Volgende",function(stayIds){
+    var rest=open.filter(function(x){return stayIds.indexOf(x.id)<0});
+    if(!rest.length)return conclude(stayIds,[]);
+    var all={};rest.forEach(function(x){all[x.id]=1});
+    pickModal("Stap 2: niet gevonden?","Dit is wat overblijft. Vink aan wat NIET GEVONDEN is; wat je niet aanvinkt komt op geen enkel overzicht.",rest,all,"Afronden…",function(nfIds){conclude(stayIds,nfIds)})})}
 function reopenProject(pid){
   modal("Project heropenen?","Je kunt dan weer scannen en afvinken.",[{t:"Annuleren"},{t:"Heropenen",pri:true,fn:function(){cur.P.closed=0;render();w("reopenProject",{pid:pid});toast("Project heropend","ok")}}])}
 function lists(pid,P){
   var extra=Object.keys(P.extra||{}).map(function(k){var x=P.extra[k];return{key:k,code:x.code,desc:x.desc,n:x.n}}).filter(function(x){return x.n>0});
   var stay=P.items.filter(function(i){return(P.stay&&P.stay[i.id]||0)>0&&me(pid,i.id)<i.qty}).map(function(i){return{code:i.code,desc:i.desc,list:i.list||"",n:Math.min(P.stay[i.id],i.qty-me(pid,i.id))}});
-  return{extra:extra,stay:stay}}
-function csv(L){var r=["Soort;Lijst;Artikelnr;Omschrijving;Aantal"];L.extra.forEach(function(x){r.push(["Extra retour","",x.code,x.desc,x.n].join(";"))});L.stay.forEach(function(x){r.push(["Blijft staan",x.list,x.code,x.desc,x.n].join(";"))});return r.join("\n")}
+  var nf=P.items.filter(function(i){return(P.nf&&P.nf[i.id]||0)>0&&me(pid,i.id)<i.qty}).map(function(i){return{code:i.code,desc:i.desc,list:i.list||"",n:Math.min(P.nf[i.id],i.qty-me(pid,i.id))}});
+  return{extra:extra,stay:stay,nf:nf}}
+function csv(L){var r=["Soort;Lijst;Artikelnr;Omschrijving;Aantal"];L.extra.forEach(function(x){r.push(["Extra retour","",x.code,x.desc,x.n].join(";"))});L.stay.forEach(function(x){r.push(["Blijft staan",x.list,x.code,x.desc,x.n].join(";"))});(L.nf||[]).forEach(function(x){r.push(["Niet gevonden",x.list,x.code,x.desc,x.n].join(";"))});return r.join("\n")}
 function makePdf(pid,P,L){lib("jspdf").then(function(){makePdf_(pid,P,L)},function(){toast("PDF-maker kon niet laden. Controleer je internet en probeer opnieuw.","err")})}
 function makePdf_(pid,P,L){
   var J=window.jspdf&&window.jspdf.jsPDF;
@@ -417,7 +434,7 @@ function makePdf_(pid,P,L){
       d.setFont("helvetica","bold");
       if(first){d.setFontSize(22);tc(INK);d.text("Assi",M,20);var w1=d.getTextWidth("Assi");tc(BL);d.text("app",M+w1,20);
         d.setFont("helvetica","bold");d.setFontSize(8.5);tc(GR);d.text("NEP THE NETHERLANDS",W-M,19.5,{align:"right"});
-        d.setFontSize(20);tc(INK);d.text("Overzicht extra en blijft staan",M,36);y=44}
+        d.setFontSize(20);tc(INK);d.text("Overzicht extra, blijft staan en niet gevonden",M,36);y=44}
       else{d.setFontSize(10);tc(BL);d.text("Assiapp",M,14);tc(GR);d.setFont("helvetica","normal");d.text(P.title,M+19,14);y=24}}
     function foot(){d.setDrawColor(LN[0],LN[1],LN[2]);d.setLineWidth(.3);d.line(M,284,W-M,284);d.setFont("helvetica","normal");d.setFontSize(8);tc(GR);d.text("Assiapp · NEP The Netherlands",M,289);d.text("Pagina "+pg,W-M,289,{align:"right"})}
     function np(){foot();d.addPage();pg++;head(false)}
@@ -453,6 +470,7 @@ function makePdf_(pid,P,L){
       d.setFillColor(229,241,255);d.roundedRect(W-M-tw,y-5,tw,9,4.5,4.5,"F");tc(BL);d.text(tx,W-M-tw/2,y+1,{align:"center"});y+=18}
     sect("Extra retour",L.extra,false);
     sect("Blijft staan",L.stay,true);
+    sect("Niet gevonden",L.nf||[],true);
     foot();
     var dn=("0"+dt.getDate()).slice(-2)+"-"+("0"+(dt.getMonth()+1)).slice(-2)+"-"+dt.getFullYear();
     d.save("ASSIAPP_"+((P.title||"PROJECT").toUpperCase().replace(/[\\\/:*?"<>|]+/g,"-").replace(/\s+/g," ").trim()||"PROJECT")+"_"+dn+".pdf");
@@ -461,7 +479,7 @@ function renderOv(pid,P){
   var b=$("ovbox");if(!b)return;if(!ovOpen){b.innerHTML="";return}
   var L=lists(pid,P);
   function tbl(t,a,ed){return'<h2 style="margin-top:14px">'+t+' ('+a.length+')</h2>'+(a.length?'<table class="ov">'+a.map(function(x){return'<tr><td>'+esc(x.code)+'</td><td>'+esc(x.desc)+'</td><td><b>'+x.n+'×</b></td>'+(ed?'<td style="white-space:nowrap"><button class="sm" data-xdec="'+esc(x.key)+'" aria-label="Eén minder">−1</button><button class="sm" data-xdel="'+esc(x.key)+'" aria-label="Verwijderen">Verwijder</button></td>':'')+'</tr>'}).join("")+'</table>':'<p class="mut">Geen.</p>')}
-  b.innerHTML=tbl("Extra retour",L.extra,!P.closed)+tbl("Blijft staan",L.stay)+'<div class="btns"><button class="pri" id="ovsave">Download als PDF</button><button id="ovcopy">Kopiëren</button></div>';
+  b.innerHTML=tbl("Extra retour",L.extra,!P.closed)+tbl("Blijft staan",L.stay)+tbl("Niet gevonden",L.nf||[])+'<div class="btns"><button class="pri" id="ovsave">Download als PDF</button><button id="ovcopy">Kopiëren</button></div>';
   $("ovsave").onclick=function(){makePdf(pid,P,L)};
   $("ovcopy").onclick=function(){try{navigator.clipboard.writeText(csv(L)).then(function(){toast("Overzicht gekopieerd","ok")},function(){toast("Kopiëren geblokkeerd","err")})}catch(e){toast("Kopiëren geblokkeerd","err")}}}
 
@@ -707,7 +725,7 @@ function renderProject(pid,P){
     var link=location.href.split("#")[0]+"#j"+pid+"."+(P.token||"");
     var addBtn='<label class="btn" id="addlbl">Retourlijst toevoegen<input type="file" id="addpdf" accept="application/pdf" multiple></label>';
     var chkBtn='<label class="btn" id="chklbl">Hercontroleer met pdf<input type="file" id="chkpdf" accept="application/pdf" multiple></label>';
-    var tools=owner?'<section class="panel"><div class="row">'+addBtn+chkBtn+'<button id="stay">Rest laten staan</button><button id="unstay" class="hide">Laten staan ongedaan maken</button><button id="ov">Overzicht extra en blijft staan</button><button class="pri" id="fin">Afronden</button></div><div id="ovbox"></div></section>'
+    var tools=owner?'<section class="panel"><div class="row">'+addBtn+chkBtn+'<button id="stay">Rest laten staan</button><button id="unstay" class="hide">Laten staan ongedaan maken</button><button id="ov">Overzicht extra, blijft staan en niet gevonden</button><button class="pri" id="fin">Afronden</button></div><div id="ovbox"></div></section>'
       :(can("import")?'<section class="panel"><div class="row">'+addBtn+chkBtn+'</div></section>':'');
     var share=P.token?'<section class="panel"><div class="row"><input type="text" id="lnk" class="grow" readonly value="'+esc(link)+'" aria-label="Deellink voor collega\'s"><button id="cplnk">Kopieer deellink</button></div>'+(owner?'<div id="mem" class="mut" style="margin-top:8px"></div>':'')+'</section>':'';
     $("app").innerHTML='<div class="row" style="margin-bottom:12px">'+(acct?'<button id="back">← Alle projecten</button>':'')+'<button id="rfr" type="button">↻ Ververs</button></div><h2 id="ptitle"></h2><div id="finbox"></div>'+tools+
@@ -764,7 +782,7 @@ function renderProject(pid,P){
   if($("cats").getAttribute("data-s")!==csig){$("cats").setAttribute("data-s",csig);
     $("cats").innerHTML='<button class="tab'+(catF?"":" on")+'" data-cat="">Alles <span style="opacity:.7;margin-left:4px">'+cAll+'</span></button>'+CATS.filter(function(c){return cn[c[0]]}).map(function(c){return'<button class="tab'+(catF===c[0]?" on":"")+'" data-cat="'+c[0]+'">'+c[1]+' <span style="opacity:.7;margin-left:4px">'+cn[c[0]]+'</span></button>'}).join("")}
   $("cats").classList.toggle("hide",Object.keys(cn).length<2);
-  var done=0,wait=0,stayN=0,h="",doneU=0,waitU=0,totU=0;
+  var done=0,wait=0,stayN=0,nfN=0,h="",doneU=0,waitU=0,totU=0;
   P.items.forEach(function(it){
     if(listF&&it.list!==listF)return;
     if(catF&&(it.g||"S")!==catF)return;
@@ -779,6 +797,7 @@ function renderProject(pid,P){
     oth.forEach(function(o){tags+='<span class="tag">'+esc(nameOf(o.u))+" "+Math.min(o.n,it.qty)+"/"+it.qty+(o.n>=it.qty?" ✓":"")+'</span>'});
     if(!owner&&conf)tags+='<span class="tag ok">Bevestigd door beheerder</span>';
     var st=(P.stay&&P.stay[it.id])||0;if(st>0&&!mineDone){stayN++;tags+='<span class="tag stay">Blijft staan: '+Math.min(st,it.qty-mine)+'×</span>'}
+    var nfq=(P.nf&&P.nf[it.id])||0;if(nfq>0&&!mineDone){nfN++;tags+='<span class="tag bad">Niet gevonden: '+Math.min(nfq,it.qty-mine)+'×</span>'}
     if(owner&&!P.closed)Object.keys(marks).forEach(function(u){var n=overOf(u,it.id);if(n>0)tags+='<div class="tag bad">'+esc(nameOf(u))+': '+n+' te veel gescand<br><button class="sm" data-ov="'+u+'|'+it.id+'|back">Zet terug</button><button class="sm" data-ov="'+u+'|'+it.id+'|extra">Gaat extra retour</button></div>'});
     var sub="Artikelnr "+it.code;if(multi&&it.list)sub+=" · lijst "+it.list;
     h+='<li class="it'+(isDone?" done":isWait?" wait":(st>0?" stay":""))+'" id="it'+it.id+'"><input type="checkbox" data-id="'+it.id+'" aria-label="Afvinken"'+(mineDone?" checked":"")+(P.closed?" disabled":"")+'><div class="t"><div class="c">'+esc(it.desc||it.code)+'</div>'+(it.desc2?'<div class="d2">'+esc(it.desc2)+'</div>':'')+'<div class="d">'+esc(sub)+'</div>'+(it.note?'<div class="n">'+esc(it.note)+'</div>':"")+tags+'</div>'+
@@ -787,7 +806,7 @@ function renderProject(pid,P){
   var shown=P.items.filter(function(i){return(!listF||i.list===listF)&&(!catF||(i.g||"S")===catF)}).length,tot=shown||1;
   var tu=totU||1;$("f1").style.width=doneU/tu*100+"%";$("f2").style.width=waitU/tu*100+"%";
   $("cnt").textContent=doneU+" van "+totU+" stuks"+(owner?" bevestigd":" afgevinkt")+" · "+shown+(shown===1?" regel":" regels")+(listF?" (lijst "+listF+")":"");
-  var parts=[];if(owner&&wait)parts.push(wait+" door collega’s gescand, nog bevestigen");if(stayN)parts.push(stayN+" blijven staan");$("wt").textContent=parts.join(" · ");
+  var parts=[];if(owner&&wait)parts.push(wait+" door collega’s gescand, nog bevestigen");if(stayN)parts.push(stayN+" blijven staan");if(nfN)parts.push(nfN+" niet gevonden");$("wt").textContent=parts.join(" · ");
   if(owner){
     $("unstay").classList.toggle("hide",cl||!(P.stay&&Object.keys(P.stay).length));
     var mu=Object.keys(members).filter(function(u){return u.indexOf("u_")!==0});
@@ -975,7 +994,7 @@ function showAccept(r){
     }).catch(function(err){console.error(err);toast(err.message==="auth"?"Deze uitnodiging is niet meer geldig. Vraag de beheerder om een nieuwe.":scriptMsg(err),"err")})}}
 function applyState(j){
   if(j.me)setMe(j.me);
-  var P={title:j.project.title,token:j.project.token,closed:j.project.closed||0,created:j.project.created,items:j.items,done:j.done||{},extra:j.extra||{},stay:j.stay||{}};
+  var P={title:j.project.title,token:j.project.token,closed:j.project.closed||0,created:j.project.created,items:j.items,done:j.done||{},extra:j.extra||{},stay:j.stay||{},nf:j.nf||{}};
   cur={pid:j.project.id,P:P};members=j.members||{};
   if(owner){marks=j.marks||{};myMarks={}}else{marks={};myMarks=(j.marks&&j.marks[mid])||{}}
   lastV=j.v;ready=true;render()}
@@ -1322,7 +1341,7 @@ if(load_("retourSess")&&load_("retourUid")){
 go();
 
 /* Automatisch bijwerken: als er een nieuwe versie op GitHub staat, laadt de app die zelf (ook vanaf het beginscherm). */
-var BUILD="20261207191743";
+var BUILD="20261207193149";
 document.addEventListener("click",function(e){if(e.target&&e.target.type==="file")window.__fp=Date.now()},true);
 function toHome(){if(!acct){return}var nv=$("nav");if(nv)nv.classList.remove("open");document.body.classList.remove("nav-open");if(location.hash==="#home"||location.hash===""){window.scrollTo({top:0,behavior:"smooth"})}else location.hash="#home"}
 ["logo","logo2"].forEach(function(i){var el=$(i);if(!el)return;el.addEventListener("click",toHome);el.addEventListener("keydown",function(e){if(e.key==="Enter")toHome()})});
