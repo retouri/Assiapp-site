@@ -592,6 +592,41 @@ async function importFiles(files,pid){
   }catch(e){console.error(e);toast("Pdf inladen mislukt: "+String(e&&e.message||e).slice(0,160),"err")}
 }
 
+async function verversNu(){
+  toast("Bijwerken…","ok",1500);
+  try{try{if(typeof cwipe==="function")cwipe()}catch(e){}
+    await load();
+    var r=parseRoute();
+    if(r.k==="owner"&&cur&&cur.P){var t=0;cur.P.items.forEach(function(i){t+=i.qty});toast("Bijgewerkt: "+cur.P.items.length+" regels, "+t+" stuks","ok")}
+    else toast("Bijgewerkt","ok")}
+  catch(e){toast("Bijwerken mislukt: "+scriptMsg(e),"err")}}
+/* hercontrole: lees de pdf opnieuw en vul aan wat in het project ontbreekt of minder is dan in de pdf */
+async function hercontroleer(files,pid){
+  if(!files.length)return;
+  toast("PDF’s worden opnieuw gecontroleerd…","ok",4000);
+  try{
+    var P=getP(pid),add=[],ontbr=0,meer=0,skipped=[],viaOcr=false;
+    for(var k=0;k<files.length;k++){
+      var f=files[k],ln=f.name.replace(/\.pdf$/i,""),r=await parseFile(f);
+      if(r.viaOcr)viaOcr=true;
+      if(!r.items.length){skipped.push(f.name);continue}
+      var has=P.items.some(function(i){return i.list===ln}),have={};
+      P.items.forEach(function(i){if(has&&i.list!==ln)return;var c=norm(i.code);have[c]=(have[c]||0)+i.qty});
+      r.items.forEach(function(x){
+        var c=norm(x.code),h=have[c]||0;
+        if(h>=x.qty){have[c]=h-x.qty;return}
+        var verschil=x.qty-h;have[c]=0;
+        var y=Object.assign({},x,{qty:verschil,list:has?ln:x.list||ln});
+        if(h>0){y.note=(y.note?y.note+" · ":"")+"bijgevuld bij hercontrole";meer++}else ontbr++;
+        add.push(y)})}
+    if(!add.length){toast(skipped.length?"Niet gelezen: "+skipped.join(", "):"Alles klopt: er ontbreken geen artikelen in dit project.","ok",6000);return}
+    var tot=0;add.forEach(function(x){tot+=x.qty});
+    var tekst="Bij de hercontrole zijn gevonden:\n"+(ontbr?"• "+ontbr+" artikelen die ontbreken\n":"")+(meer?"• "+meer+" artikelen met een hoger aantal in de pdf\n":"")+"Samen "+tot+" stuks.\n\nVoorbeeld: "+add.slice(0,4).map(function(x){return x.qty+"× "+(x.desc||x.code)}).join("; ")+(viaOcr?"\n\nLet op: gelezen met tekstherkenning.":"")+"\n\nDeze toevoegen aan het project?";
+    if(!confirm(tekst))return;
+    await api("addItems",{pid:pid,items:add});await load();
+    toast(add.length+" regels toegevoegd bij hercontrole","ok",6000)
+  }catch(e){console.error(e);toast("Hercontrole mislukt: "+String(e&&e.message||e).slice(0,160),"err")}}
+
 /* ---------- Schermen ---------- */
 function listNames(P){var s=[];(P.items||[]).forEach(function(i){if(i.list&&s.indexOf(i.list)<0)s.push(i.list)});return s}
 var rq=0;
@@ -614,23 +649,25 @@ function renderNow(){
 function renderHome(){
   var ids=plist.slice().sort(function(a,b){return b.created-a.created});
   var h="";
-  h+='<div class="hero">Retour</div>';
+  h+='<div class="hero">Retour</div><div class="row" style="margin:-4px 0 10px"><button id="rfr" type="button">↻ Ververs lijsten</button></div>';
   if(can("import")||owner)h+='<section class="panel"><div class="row"><label class="btn pri">Nieuw project: retourlijst(en) kiezen<input type="file" id="pdf" accept="application/pdf" multiple></label>'+'</div><p class="mut" style="margin:10px 0 0">Kies één of meer pdf’s. Alle gekozen lijsten komen in hetzelfde project.</p></section>';
   h+='<section class="panel">';
   if(!ids.length)h+='<p class="mut" style="margin:0">'+(can("import")?"Nog geen projecten. Kies een pdf om te beginnen.":"Er zijn nog geen projecten.")+'</p>';
   ids.forEach(function(p){
     h+='<div class="proj" data-open="'+p.id+'"><div class="t"><h2>'+esc(p.title)+'</h2><div class="mut">'+p.done+" van "+p.total+" stuks bevestigd"+(p.regels?" · "+p.regels+" regels":"")+''+(p.lists.length>1?" · "+p.lists.length+" lijsten":"")+(p.closed?" · afgerond":"")+' · wordt '+daysLeft(p.created)+' verwijderd</div></div>'+(can("verwijderen")?'<button class="x" data-delp="'+p.id+'" aria-label="Project verwijderen">✕</button>':'')+'</div>'});
   $("app").innerHTML=h+'</section>';
+  if($("rfr"))$("rfr").onclick=verversNu;
   var f=$("pdf");if(f)f.addEventListener("change",function(e){var fl=Array.prototype.slice.call(e.target.files);e.target.value="";importFiles(fl,null)});
 }
 function renderProject(pid,P){
   if(!$("list")){
     var link=location.href.split("#")[0]+"#j"+pid+"."+(P.token||"");
     var addBtn='<label class="btn" id="addlbl">Retourlijst toevoegen<input type="file" id="addpdf" accept="application/pdf" multiple></label>';
-    var tools=owner?'<section class="panel"><div class="row">'+addBtn+'<button id="stay">Rest laten staan</button><button id="unstay" class="hide">Laten staan ongedaan maken</button><button id="ov">Overzicht extra en blijft staan</button><button class="pri" id="fin">Afronden</button></div><div id="ovbox"></div></section>'
-      :(can("import")?'<section class="panel"><div class="row">'+addBtn+'</div></section>':'');
+    var chkBtn='<label class="btn" id="chklbl">Hercontroleer met pdf<input type="file" id="chkpdf" accept="application/pdf" multiple></label>';
+    var tools=owner?'<section class="panel"><div class="row">'+addBtn+chkBtn+'<button id="stay">Rest laten staan</button><button id="unstay" class="hide">Laten staan ongedaan maken</button><button id="ov">Overzicht extra en blijft staan</button><button class="pri" id="fin">Afronden</button></div><div id="ovbox"></div></section>'
+      :(can("import")?'<section class="panel"><div class="row">'+addBtn+chkBtn+'</div></section>':'');
     var share=P.token?'<section class="panel"><div class="row"><input type="text" id="lnk" class="grow" readonly value="'+esc(link)+'" aria-label="Deellink voor collega\'s"><button id="cplnk">Kopieer deellink</button></div>'+(owner?'<div id="mem" class="mut" style="margin-top:8px"></div>':'')+'</section>':'';
-    $("app").innerHTML='<div class="row" style="margin-bottom:12px">'+(acct?'<button id="back">← Alle projecten</button>':'')+'</div><h2 id="ptitle"></h2><div id="finbox"></div>'+tools+
+    $("app").innerHTML='<div class="row" style="margin-bottom:12px">'+(acct?'<button id="back">← Alle projecten</button>':'')+'<button id="rfr" type="button">↻ Ververs</button></div><h2 id="ptitle"></h2><div id="finbox"></div>'+tools+
     (owner?'':'<p class="mut">Jij scant en vinkt af. De beheerder bevestigt daarna zelf.</p>')+share+
     '<section class="panel" id="scanpanel"><div class="row"><input type="text" id="code" class="grow" placeholder="Scan of typ artikelnummer, druk op Enter" autocomplete="off"><button class="pri" id="cam">QR-code scannen</button></div>'+
     '<div id="camwrap" class="hide" style="margin-top:10px"><video id="vid" playsinline muted></video><div class="row" style="margin-top:8px"><button id="camstop">Camera sluiten</button><button id="torch" class="hide" type="button">Zaklamp aan</button><span class="mut" id="camnote"></span></div></div></section>'+
@@ -638,6 +675,8 @@ function renderProject(pid,P){
     '<div class="tabs" id="cats" style="margin:12px 0 0"></div>'+
     '<div class="row" style="margin:12px 0"><input type="search" id="q" class="grow" placeholder="Zoek in lijst"><select id="lst" class="hide" aria-label="Filter op retourlijst"></select><button id="fAll">Alles</button><button id="fOpen">Open</button><button id="fDone">Afgevinkt</button></div><ul id="list"></ul></section>';
     if($("back"))$("back").onclick=function(){stopCam();location.hash="#retour"};
+    $("rfr").onclick=verversNu;
+    if($("chkpdf"))$("chkpdf").addEventListener("change",function(e){var fl=Array.prototype.slice.call(e.target.files);e.target.value="";hercontroleer(fl,pid)});
     if($("cplnk"))$("cplnk").onclick=function(){var i=$("lnk");i.select();try{navigator.clipboard.writeText(i.value).then(function(){toast("Link gekopieerd","ok")},function(){toast("Selecteer de link en kopieer handmatig","err")})}catch(e){toast("Selecteer de link en kopieer handmatig","err")}};
     if($("addpdf"))$("addpdf").addEventListener("change",function(e){var fl=Array.prototype.slice.call(e.target.files);e.target.value="";importFiles(fl,pid)});
     if($("stay")){$("fin").onclick=function(){finishProject(pid)};$("stay").onclick=function(){stayRest(pid,false)};$("unstay").onclick=function(){stayRest(pid,true)};$("ov").onclick=function(){ovOpen=!ovOpen;render()}}
@@ -662,6 +701,7 @@ function renderProject(pid,P){
   if($("ret"))$("ret").textContent="Deze retourlijst wordt "+daysLeft(P.created)+" automatisch verwijderd.";
   $("scanpanel").classList.toggle("hide",cl);
   if($("addlbl"))$("addlbl").classList.toggle("hide",cl);
+  if($("chklbl"))$("chklbl").classList.toggle("hide",cl);
   if(owner){$("stay").classList.toggle("hide",cl);$("fin").classList.toggle("hide",cl)}
   var fbx=$("finbox"),fsig=cl?"c"+P.closed+(owner?"o":"n"):"";
   if(fbx.getAttribute("data-s")!==fsig){fbx.setAttribute("data-s",fsig);
@@ -1239,7 +1279,7 @@ if(load_("retourSess")&&load_("retourUid")){
 go();
 
 /* Automatisch bijwerken: als er een nieuwe versie op GitHub staat, laadt de app die zelf (ook vanaf het beginscherm). */
-var BUILD="20261202124051";
+var BUILD="20261207184854";
 document.addEventListener("click",function(e){if(e.target&&e.target.type==="file")window.__fp=Date.now()},true);
 function toHome(){if(!acct){return}var nv=$("nav");if(nv)nv.classList.remove("open");document.body.classList.remove("nav-open");if(location.hash==="#home"||location.hash===""){window.scrollTo({top:0,behavior:"smooth"})}else location.hash="#home"}
 ["logo","logo2"].forEach(function(i){var el=$(i);if(!el)return;el.addEventListener("click",toHome);el.addEventListener("keydown",function(e){if(e.key==="Enter")toHome()})});
