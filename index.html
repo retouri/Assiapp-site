@@ -470,16 +470,16 @@ var DT=/^\d\d-\d\d-\d{4} \d\d:\d\d$/;
 function normCells(cells){
   var c=[],xr=[],hx=!!cells.xr;
   cells.forEach(function(x,i){var t=String(x).replace(/\s+/g," ").trim();if(t){c.push(t);xr.push(hx?cells.xr[i]:null)}});
-  var o=[],ox=[];o.cy=cells.cy;o.pg=cells.pg;o.xq=cells.xq;
+  var o=[],ox=[];o.cy=cells.cy;o.pg=cells.pg;o.xq=cells.xq;o.tol=cells.tol;
   for(var i=0;i<c.length;i++){
     if(/^\d\d-\d\d-\d{4}$/.test(c[i])&&i+1<c.length&&/^\d\d:\d\d$/.test(c[i+1])){o.push(c[i]+" "+c[i+1]);ox.push(xr[i+1]);i++}else{o.push(c[i]);ox.push(xr[i])}}
   if(hx)o.xr=ox;
   return o}
 /* aantal gepland: het getal dat in de kolom "Aantal gepland" staat (rechterrand onder de kop), niet zomaar het laatste getal van de regel */
 function qtyByX(cells){
-  if(cells.xq==null||!cells.xr)return null;var best=null,bd=1e9;
+  if(cells.xq==null||!cells.xr)return null;var best=null,bd=1e9,tol=cells.tol||14;
   for(var i=0;i<cells.length;i++){if(!/^\d{1,5}$/.test(cells[i])||cells.xr[i]==null)continue;var d=Math.abs(cells.xr[i]-cells.xq);if(d<bd){bd=d;best=i}}
-  return best!=null&&bd<=14?parseInt(cells[best],10):null}
+  return best!=null&&bd<=tol?parseInt(cells[best],10):null}
 function parseRows(rows,ocr){
   rows=rows.map(normCells);
   if(ocr)return parseRows_(rows,true);
@@ -514,10 +514,9 @@ function parseRows_(rows,lenient){
           var mid=cells.slice(ci+1,qi>ci?qi:cells.length).filter(function(x){return!DT.test(x)&&/[A-Za-z0-9]/.test(x)}),first=(cm[2]||"").trim();
           if(first)mid.unshift(first);
           var qty=qi>ci?parseInt(cells[qi],10):1;
-          if(/-\d{3}$/.test(cm[1]))qty=1;
           it={code:cm[1],desc:mid[0]||"",desc2:mid.slice(1,-1).join(" "),loc:mid.length>1?mid[mid.length-1]:"",qty:qty,qOk:qi>ci,cy:cells.cy,pg:cells.pg}}}}
     if(it){
-      var qx=qtyByX(cells);if(qx!=null&&qx>0&&!/-\d{3}$/.test(it.code)){if(qx!==it.qty)it.qAfw=it.qty;it.qty=qx;it.qOk=true}
+      var qx=qtyByX(cells);if(qx!=null&&qx>0){if(qx!==it.qty)it.qAfw=it.qty;it.qty=qx;it.qOk=true;it.qx=true}
       it.note="";it.pg=cells.pg;items.push(it)}
     else if(cells.some(function(x){return DT.test(x)})&&cells.some(function(x){return/^\d{6}/.test(x)}))miss.push(j.slice(0,90));
   });
@@ -533,7 +532,7 @@ function rowsFromWords(words){
   return lines.sort(function(a,b){return a.cy-b.cy}).map(function(L){
     L.w.sort(function(a,b){return a.x0-b.x0});var cells=[],cur=null;
     L.w.forEach(function(w){if(cur&&w.x0-cur.x1<=L.h*1.1){cur.s+=" "+w.s;cur.x1=w.x1}else{cur={s:w.s,x1:w.x1};cells.push(cur)}});
-    var o=cells.map(function(c){return c.s});o.cy=L.cy;return o})}
+    var o=cells.map(function(c){return c.s});o.xr=cells.map(function(c){return c.x1});o.cy=L.cy;return o})}
 async function ocrRows(doc){
   try{await lib("tess")}catch(e){throw new Error("De tekstherkenning kon niet laden (internet of blokkade)")}
   var w=await Tesseract.createWorker("eng"),rows=[],qd={};
@@ -547,7 +546,8 @@ async function ocrRows(doc){
       await pg.render({canvasContext:cx,viewport:vp}).promise;
       await par({tessedit_pageseg_mode:"6",tessedit_char_whitelist:"",preserve_interword_spaces:"1",user_defined_dpi:"200"});
       var res=await w.recognize(cv),ww=(res.data.words||[]).map(function(x){return{s:x.text,x0:x.bbox.x0,y0:x.bbox.y0,x1:x.bbox.x1,y1:x.bbox.y1}});
-      var pr=rowsFromWords(ww);pr.forEach(function(r){r.pg=p});
+      var pr=rowsFromWords(ww),xg=null;ww.forEach(function(x){if(/^gepland$/i.test(x.s.trim()))xg=x.x1});
+      pr.forEach(function(r){r.pg=p;r.xq=xg!=null?xg:cv.width*0.869;r.tol=cv.width*0.02});
       /* tweede, aparte leesronde: alleen de kolom "Aantal gepland", per regel, alleen cijfers */
       var xq=null;ww.forEach(function(x){if(/^gepland$/i.test(x.s.trim()))xq=(x.x0+x.x1)/2});
       if(xq===null)xq=cv.width*0.872;
@@ -584,7 +584,7 @@ async function parseFile(file){
   if(viaOcr){var qd=rows.qd||{},twijfel=0;
     r.items.forEach(function(it){
       var d=qd[it.pg+":"+Math.round(it.cy)];
-      if(/-\d{3}$/.test(it.code)){it.qty=1;return}
+      if(it.qx)return;
       if(d!=null&&d>0&&d<10000){
         if(!it.qOk){it.qty=d}
         else if(d!==it.qty){twijfel++;it.note=(it.note?it.note+"; ":"")+"⚠ aantal controleren: gelezen "+it.qty+" en "+d}}
@@ -598,11 +598,11 @@ async function parseFile(file){
 function checkRep(r){
   var n=r.items.length,u=0,per={},afw=0;
   r.items.forEach(function(i){u+=i.qty;per[i.pg||1]=(per[i.pg||1]||0)+1;if(i.qAfw!=null)afw++});
-  var ok=(!r.opm||n===r.opm)&&!r.miss.length,t=(r.fname||"pdf")+" ("+(r.pages||"?")+" p)\n";
-  t+="• In de pdf gevonden: "+(r.opm?r.opm+" artikelregels":"geen markeringen")+"\n• Ingelezen: "+n+" regels, "+u+" stuks\n";
+  var op=r.viaOcr?0:r.opm,ok=(!op||n===op)&&!r.miss.length,t=(r.fname||"pdf")+" ("+(r.pages||"?")+" p)\n";
+  t+="• In de pdf gevonden: "+(op?op+" artikelregels":(r.viaOcr?"tekstherkenning: regels geteld op datum + artikelnummer":"geen markeringen"))+"\n• Ingelezen: "+n+" regels, "+u+" stuks\n";
   t+="• Per pagina: "+Object.keys(per).map(function(k){return k+"→"+per[k]}).join("  ")+"\n";
   if(afw)t+="• "+afw+"× het aantal gelezen uit de kolom ‘Aantal gepland’ (week af van het laatste getal op de regel)\n";
-  if(r.opm&&n!==r.opm)t+="⚠ VERSCHIL: "+r.opm+" in pdf, "+n+" ingelezen\n";
+  if(op&&n!==op)t+="⚠ VERSCHIL: "+op+" in pdf, "+n+" ingelezen\n";
   if(r.miss.length)t+="⚠ "+r.miss.length+" regel(s) herkend maar niet ingelezen:\n   "+r.miss.slice(0,5).join("\n   ")+"\n";
   if(ok)t+="✓ Klopt\n";
   return{ok:ok,t:t,units:u}}
@@ -1322,7 +1322,7 @@ if(load_("retourSess")&&load_("retourUid")){
 go();
 
 /* Automatisch bijwerken: als er een nieuwe versie op GitHub staat, laadt de app die zelf (ook vanaf het beginscherm). */
-var BUILD="20261207190034";
+var BUILD="20261207191743";
 document.addEventListener("click",function(e){if(e.target&&e.target.type==="file")window.__fp=Date.now()},true);
 function toHome(){if(!acct){return}var nv=$("nav");if(nv)nv.classList.remove("open");document.body.classList.remove("nav-open");if(location.hash==="#home"||location.hash===""){window.scrollTo({top:0,behavior:"smooth"})}else location.hash="#home"}
 ["logo","logo2"].forEach(function(i){var el=$(i);if(!el)return;el.addEventListener("click",toHome);el.addEventListener("keydown",function(e){if(e.key==="Enter")toHome()})});
