@@ -468,24 +468,39 @@ function renderOv(pid,P){
 /* ---------- PDF ---------- */
 var DT=/^\d\d-\d\d-\d{4} \d\d:\d\d$/;
 function normCells(cells){
-  var c=cells.map(function(x){return String(x).replace(/\s+/g," ").trim()}).filter(Boolean),o=[];o.cy=cells.cy;o.pg=cells.pg;
+  var c=[],xr=[],hx=!!cells.xr;
+  cells.forEach(function(x,i){var t=String(x).replace(/\s+/g," ").trim();if(t){c.push(t);xr.push(hx?cells.xr[i]:null)}});
+  var o=[],ox=[];o.cy=cells.cy;o.pg=cells.pg;o.xq=cells.xq;
   for(var i=0;i<c.length;i++){
-    if(/^\d\d-\d\d-\d{4}$/.test(c[i])&&i+1<c.length&&/^\d\d:\d\d$/.test(c[i+1])){o.push(c[i]+" "+c[i+1]);i++}else o.push(c[i])}
+    if(/^\d\d-\d\d-\d{4}$/.test(c[i])&&i+1<c.length&&/^\d\d:\d\d$/.test(c[i+1])){o.push(c[i]+" "+c[i+1]);ox.push(xr[i+1]);i++}else{o.push(c[i]);ox.push(xr[i])}}
+  if(hx)o.xr=ox;
   return o}
+/* aantal gepland: het getal dat in de kolom "Aantal gepland" staat (rechterrand onder de kop), niet zomaar het laatste getal van de regel */
+function qtyByX(cells){
+  if(cells.xq==null||!cells.xr)return null;var best=null,bd=1e9;
+  for(var i=0;i<cells.length;i++){if(!/^\d{1,5}$/.test(cells[i])||cells.xr[i]==null)continue;var d=Math.abs(cells.xr[i]-cells.xq);if(d<bd){bd=d;best=i}}
+  return best!=null&&bd<=14?parseInt(cells[best],10):null}
 function parseRows(rows,ocr){
   rows=rows.map(normCells);
   if(ocr)return parseRows_(rows,true);
   var r1=parseRows_(rows,false);
-  if(r1.items.length)return r1;
-  return parseRows_(rows,true)}
+  if(r1.items.length&&r1.items.length===r1.opm&&!r1.miss.length)return r1;
+  var r2=parseRows_(rows,true);
+  /* kies de lezing die het best klopt met de markeringen in de pdf zelf */
+  function sc(r){return Math.abs(r.items.length-(r.opm||r.items.length))+r.miss.length}
+  return r1.items.length&&sc(r1)<=sc(r2)?r1:r2}
 function parseRows_(rows,lenient){
-  var items=[],nr="",name="";
+  var items=[],nr="",name="",opm=0,miss=[];
   rows.forEach(function(cells){
     var j=cells.join(" ").replace(/\s+/g," ").trim(),m;
     if(!nr&&(m=j.match(/Projectnr\.:\s*(\d+)/)))nr=m[1];
     if(!name&&(m=j.match(/Projectomschrijving:\s*(.+)$/)))name=m[1].trim();
-    if(m=j.match(/^Opm(?:erkingen|\. logistiek):\s*(.*)$/)){
-      if(items.length&&m[1]){var l=items[items.length-1];l.note=l.note?l.note+"; "+m[1]:m[1]}return}
+    if(m=j.match(/^(.*?)\s*Opmerkingen:\s*(.*)$/)){
+      opm++;var nt=((m[1]||"")+" "+(m[2]||"")).trim();
+      if(items.length&&nt){var l=items[items.length-1];l.note=l.note?l.note+"; "+nt:nt}return}
+    if(m=j.match(/^(.*?)\s*Opm\. logistiek:\s*(.*)$/)){
+      var nt2=((m[1]||"")+" "+(m[2]||"")).trim();
+      if(items.length&&nt2){var l2=items[items.length-1];l2.note=l2.note?l2.note+"; "+nt2:nt2}return}
     var it=null;
     if(cells.length>=6&&DT.test(cells[0])&&DT.test(cells[1])&&/^\d+$/.test(cells[cells.length-1])){
       var L=cells.length;it={code:cells[2],desc:cells[3],desc2:cells.slice(4,L-2).join(" "),loc:cells[L-2],qty:parseInt(cells[L-1],10)}}
@@ -501,9 +516,12 @@ function parseRows_(rows,lenient){
           var qty=qi>ci?parseInt(cells[qi],10):1;
           if(/-\d{3}$/.test(cm[1]))qty=1;
           it={code:cm[1],desc:mid[0]||"",desc2:mid.slice(1,-1).join(" "),loc:mid.length>1?mid[mid.length-1]:"",qty:qty,qOk:qi>ci,cy:cells.cy,pg:cells.pg}}}}
-    if(it){it.note="";items.push(it)}
+    if(it){
+      var qx=qtyByX(cells);if(qx!=null&&qx>0&&!/-\d{3}$/.test(it.code)){if(qx!==it.qty)it.qAfw=it.qty;it.qty=qx;it.qOk=true}
+      it.note="";it.pg=cells.pg;items.push(it)}
+    else if(cells.some(function(x){return DT.test(x)})&&cells.some(function(x){return/^\d{6}/.test(x)}))miss.push(j.slice(0,90));
   });
-  return{items:items,title:(nr?nr+" · ":"")+(name||"Retourlijst")}
+  return{items:items,title:(nr?nr+" · ":"")+(name||"Retourlijst"),opm:opm,miss:miss}
 }
 /* Pdf zonder tekstlaag (bijv. via Afdrukken gemaakt): de pagina's worden als plaatje gelezen met tekstherkenning. */
 function rowsFromWords(words){
@@ -545,18 +563,24 @@ async function ocrRows(doc){
       rows=rows.concat(pr);cv.width=cv.height=0}
   }finally{try{await w.terminate()}catch(e){}}
   rows.qd=qd;return rows}
+/* tekstregels uit de pdf: items met vrijwel dezelfde hoogte horen bij één regel (geen afrondingsgrenzen die een regel kunnen splitsen) */
+function linesFromItems(items,pg){
+  var its=items.filter(function(i){return String(i.s).trim()}).sort(function(a,b){return b.y-a.y}),lines=[];
+  its.forEach(function(i){var L=lines.length?lines[lines.length-1]:null;
+    if(L&&Math.abs(L.y-i.y)<=2.6)L.w.push(i);else lines.push({y:i.y,w:[i]})});
+  var xq=null;its.forEach(function(i){if(/^gepland$/i.test(String(i.s).trim()))xq=i.x+i.w});
+  return lines.map(function(L){L.w.sort(function(a,b){return a.x-b.x});
+    var o=L.w.map(function(i){return String(i.s).trim()});o.xr=L.w.map(function(i){return i.x+i.w});o.cy=-L.y;o.pg=pg;o.xq=xq;return o})}
 async function parseFile(file){
   await lib("pdf");
   pdfjsLib.GlobalWorkerOptions.workerSrc="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
   var doc=await pdfjsLib.getDocument({data:await file.arrayBuffer()}).promise,rows=[];
   for(var p=1;p<=doc.numPages;p++){
-    var tc=await(await doc.getPage(p)).getTextContent(),g={};
-    tc.items.forEach(function(it){if(!it.str.trim())return;var y=Math.round(it.transform[5]/3);(g[y]=g[y]||[]).push({x:it.transform[4],s:it.str.trim()})});
-    Object.keys(g).map(Number).sort(function(a,b){return b-a}).forEach(function(y){rows.push(g[y].sort(function(a,b){return a.x-b.x}).map(function(r){return r.s}))});
-  }
+    var tc=await(await doc.getPage(p)).getTextContent();
+    rows=rows.concat(linesFromItems(tc.items.map(function(it){return{x:it.transform[4],w:it.width||0,y:it.transform[5],s:it.str}}),p))}
   var viaOcr=false;
   if(!rows.length){rows=await ocrRows(doc);viaOcr=true}
-  var r=parseRows(rows,viaOcr),ln=file.name.replace(/\.pdf$/i,"");r.viaOcr=viaOcr;
+  var r=parseRows(rows,viaOcr),ln=file.name.replace(/\.pdf$/i,"");r.viaOcr=viaOcr;r.pages=doc.numPages;r.fname=file.name;
   if(viaOcr){var qd=rows.qd||{},twijfel=0;
     r.items.forEach(function(it){
       var d=qd[it.pg+":"+Math.round(it.cy)];
@@ -570,21 +594,38 @@ async function parseFile(file){
   r.items.forEach(function(x){x.list=ln});
   return r}
 /* Met pid: toevoegen aan dat project. Zonder pid: nieuw project met alle pdf's als aparte lijsten. */
+/* controlerapport: telt de regels in de pdf zelf (elke artikelregel heeft een "Opmerkingen:"-markering) en vergelijkt dat met wat is ingelezen */
+function checkRep(r){
+  var n=r.items.length,u=0,per={},afw=0;
+  r.items.forEach(function(i){u+=i.qty;per[i.pg||1]=(per[i.pg||1]||0)+1;if(i.qAfw!=null)afw++});
+  var ok=(!r.opm||n===r.opm)&&!r.miss.length,t=(r.fname||"pdf")+" ("+(r.pages||"?")+" p)\n";
+  t+="• In de pdf gevonden: "+(r.opm?r.opm+" artikelregels":"geen markeringen")+"\n• Ingelezen: "+n+" regels, "+u+" stuks\n";
+  t+="• Per pagina: "+Object.keys(per).map(function(k){return k+"→"+per[k]}).join("  ")+"\n";
+  if(afw)t+="• "+afw+"× het aantal gelezen uit de kolom ‘Aantal gepland’ (week af van het laatste getal op de regel)\n";
+  if(r.opm&&n!==r.opm)t+="⚠ VERSCHIL: "+r.opm+" in pdf, "+n+" ingelezen\n";
+  if(r.miss.length)t+="⚠ "+r.miss.length+" regel(s) herkend maar niet ingelezen:\n   "+r.miss.slice(0,5).join("\n   ")+"\n";
+  if(ok)t+="✓ Klopt\n";
+  return{ok:ok,t:t,units:u}}
 async function importFiles(files,pid){
   if(!files.length)return;
   toast("PDF’s worden gelezen…","ok");
   try{
-    var P=pid?getP(pid):null,existing=P?P.items:[],all=[],first=null,skipped=[],viaOcr=false,twijfelTot=0;
+    var P=pid?getP(pid):null,existing=P?P.items:[],all=[],reps=[],first=null,skipped=[],viaOcr=false,twijfelTot=0;
     for(var k=0;k<files.length;k++){
       var f=files[k],ln=f.name.replace(/\.pdf$/i,"");
       if(existing.concat(all).some(function(i){return i.list===ln})&&!confirm("‘"+ln+"’ is al toegevoegd. Toch nogmaals toevoegen?"))continue;
       var r=await parseFile(f);
       if(r.viaOcr){viaOcr=true;twijfelTot+=r.twijfel||0}
       if(!r.items.length){skipped.push(f.name);continue}
-      if(!first)first=r;all=all.concat(r.items)}
+      if(!first)first=r;all=all.concat(r.items);reps.push(checkRep(r))}
+    var bad=reps.some(function(x){return!x.ok});
+    if(bad){try{reportErr("PDF-controle verschil: "+reps.filter(function(x){return!x.ok}).map(function(x){return x.t.replace(/\n/g," ")}).join(" // ").slice(0,380))}catch(e){}}
+    if(all.length&&!viaOcr&&(owner||bad)){
+      var tt=0;all.forEach(function(x){tt+=x.qty});
+      if(!confirm("CONTROLE\n\n"+reps.map(function(x){return x.t}).join("\n")+"\nTotaal: "+all.length+" regels, "+tt+" stuks.\n\n"+(bad?"Er klopt iets niet. Opslaan toch?":"Opslaan?")))return}
     if(viaOcr&&all.length){
       var tot=0;all.forEach(function(x){tot+=x.qty});
-      if(!confirm("Gelezen met tekstherkenning:\n"+all.length+" regels, samen "+tot+" stuks.\n"+(twijfelTot?twijfelTot+" regels met een onzeker aantal staan gemarkeerd met ⚠.\n":"")+"\nKlopt dit met je retourlijst? Kies OK om op te slaan, of Annuleer om te stoppen."))return}
+      if(!confirm("Gelezen met tekstherkenning:\n"+reps.map(function(x){return x.t}).join("\n")+"\n"+all.length+" regels, samen "+tot+" stuks.\n"+(twijfelTot?twijfelTot+" regels met een onzeker aantal staan gemarkeerd met ⚠.\n":"")+"\nKlopt dit met je retourlijst? Kies OK om op te slaan, of Annuleer om te stoppen."))return}
     if(!all.length){toast(viaOcr?"Ook met tekstherkenning zijn geen artikelregels gevonden. Is dit wel een NEP-retourlijst?":"Geen artikelregels gevonden in "+(files.length>1?"deze pdf’s":"deze pdf"),"err");return}
     if(P){await api("addItems",{pid:pid,items:all});await load()}
     else{var j=await api("createProject",{title:first.title,items:all});location.hash="#p"+j.id}
@@ -605,11 +646,12 @@ async function hercontroleer(files,pid){
   if(!files.length)return;
   toast("PDF’s worden opnieuw gecontroleerd…","ok",4000);
   try{
-    var P=getP(pid),add=[],ontbr=0,meer=0,skipped=[],viaOcr=false;
+    var P=getP(pid),add=[],reps=[],ontbr=0,meer=0,skipped=[],viaOcr=false;
     for(var k=0;k<files.length;k++){
       var f=files[k],ln=f.name.replace(/\.pdf$/i,""),r=await parseFile(f);
       if(r.viaOcr)viaOcr=true;
       if(!r.items.length){skipped.push(f.name);continue}
+      reps.push(checkRep(r));
       var has=P.items.some(function(i){return i.list===ln}),have={};
       P.items.forEach(function(i){if(has&&i.list!==ln)return;var c=norm(i.code);have[c]=(have[c]||0)+i.qty});
       r.items.forEach(function(x){
@@ -619,9 +661,10 @@ async function hercontroleer(files,pid){
         var y=Object.assign({},x,{qty:verschil,list:has?ln:x.list||ln});
         if(h>0){y.note=(y.note?y.note+" · ":"")+"bijgevuld bij hercontrole";meer++}else ontbr++;
         add.push(y)})}
-    if(!add.length){toast(skipped.length?"Niet gelezen: "+skipped.join(", "):"Alles klopt: er ontbreken geen artikelen in dit project.","ok",6000);return}
+    var rt=reps.map(function(x){return x.t}).join("\n");
+    if(!add.length){if(skipped.length)toast("Niet gelezen: "+skipped.join(", "),"err",6000);else alert("HERCONTROLE\n\n"+rt+"\nEr ontbreken geen artikelen in dit project."+(reps.every(function(x){return x.ok})?"":"\n\n⚠ Let op: de pdf zelf is niet volledig ingelezen, zie hierboven."));return}
     var tot=0;add.forEach(function(x){tot+=x.qty});
-    var tekst="Bij de hercontrole zijn gevonden:\n"+(ontbr?"• "+ontbr+" artikelen die ontbreken\n":"")+(meer?"• "+meer+" artikelen met een hoger aantal in de pdf\n":"")+"Samen "+tot+" stuks.\n\nVoorbeeld: "+add.slice(0,4).map(function(x){return x.qty+"× "+(x.desc||x.code)}).join("; ")+(viaOcr?"\n\nLet op: gelezen met tekstherkenning.":"")+"\n\nDeze toevoegen aan het project?";
+    var tekst="HERCONTROLE\n\n"+rt+"\nBij de vergelijking met het project zijn gevonden:\n"+(ontbr?"• "+ontbr+" artikelen die ontbreken\n":"")+(meer?"• "+meer+" artikelen met een hoger aantal in de pdf\n":"")+"Samen "+tot+" stuks.\n\nVoorbeeld: "+add.slice(0,4).map(function(x){return x.qty+"× "+(x.desc||x.code)}).join("; ")+(viaOcr?"\n\nLet op: gelezen met tekstherkenning.":"")+"\n\nDeze toevoegen aan het project?";
     if(!confirm(tekst))return;
     await api("addItems",{pid:pid,items:add});await load();
     toast(add.length+" regels toegevoegd bij hercontrole","ok",6000)
@@ -1279,7 +1322,7 @@ if(load_("retourSess")&&load_("retourUid")){
 go();
 
 /* Automatisch bijwerken: als er een nieuwe versie op GitHub staat, laadt de app die zelf (ook vanaf het beginscherm). */
-var BUILD="20261207184854";
+var BUILD="20261207190034";
 document.addEventListener("click",function(e){if(e.target&&e.target.type==="file")window.__fp=Date.now()},true);
 function toHome(){if(!acct){return}var nv=$("nav");if(nv)nv.classList.remove("open");document.body.classList.remove("nav-open");if(location.hash==="#home"||location.hash===""){window.scrollTo({top:0,behavior:"smooth"})}else location.hash="#home"}
 ["logo","logo2"].forEach(function(i){var el=$(i);if(!el)return;el.addEventListener("click",toHome);el.addEventListener("keydown",function(e){if(e.key==="Enter")toHome()})});
